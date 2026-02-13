@@ -59,6 +59,22 @@ static SDL_version linked;
 #define SDL_JoystickNameForIndex(x) SDL_JoystickName(x)
 #endif
 
+#if defined(HAVE_GTK2)
+static bool sdlayer_should_use_x11_for_gtkstartup_preinit(void)
+{
+    char const *videoDriver = Bgetenv("SDL_VIDEODRIVER");
+
+    if (videoDriver != NULL)
+        return Bstrcasecmp(videoDriver, "x11") == 0;
+
+    char const *sessionType = Bgetenv("XDG_SESSION_TYPE");
+    if (sessionType != NULL)
+        return Bstrcasecmp(sessionType, "wayland") != 0;
+
+    return Bgetenv("WAYLAND_DISPLAY") == NULL;
+}
+#endif
+
 #if !defined STARTUP_SETUP_WINDOW
 int32_t startwin_open(void) { return 0; }
 int32_t startwin_close(void) { return 0; }
@@ -543,10 +559,24 @@ int main(int argc, char *argv[])
 #elif defined(GEKKO)
     wii_open();
 #elif defined(HAVE_GTK2)
-    // Pre-initialize SDL video system in order to make sure XInitThreads() is called
-    // before GTK starts talking to X11.
-    if (SDL_WasInit(SDL_INIT_VIDEO) != SDL_INIT_VIDEO)
+    bool const sdlVideoInited = (SDL_WasInit(SDL_INIT_VIDEO) == SDL_INIT_VIDEO);
+    bool forceX11Preinit = !sdlVideoInited && Bgetenv("SDL_VIDEODRIVER") == NULL && !sdlayer_should_use_x11_for_gtkstartup_preinit();
+
+    if (forceX11Preinit && setenv("SDL_VIDEODRIVER", "x11", 0) != 0)
+        forceX11Preinit = false;
+
+    if (!sdlVideoInited)
+    {
+        // Pre-initialize SDL video system in order to make sure XInitThreads() is called
+        // before GTK starts talking to X11.
         SDL_InitSubSystem(SDL_INIT_VIDEO);
+
+        if (forceX11Preinit)
+        {
+            SDL_QuitSubSystem(SDL_INIT_VIDEO);
+            unsetenv("SDL_VIDEODRIVER");
+        }
+    }
 
     gtkbuild_init(&argc, &argv);
 #endif
